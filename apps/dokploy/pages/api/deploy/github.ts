@@ -366,6 +366,15 @@ export default async function handler(
 			const branch = githubBody?.pull_request?.base?.ref;
 			const owner = githubBody?.repository?.owner?.login;
 			const prAuthor = githubBody?.pull_request?.user?.login;
+			const prAuthorType = githubBody?.pull_request?.user?.type;
+
+			// A PR whose head lives on the same repo (not a fork) was pushed by
+			// an entity that GitHub already authorised for contents:write.
+			// When head.repo is null the fork was deleted — treat as untrusted.
+			const headRepoFullName = githubBody?.pull_request?.head?.repo?.full_name;
+			const baseRepoFullName = githubBody?.pull_request?.base?.repo?.full_name;
+			const isSameRepo =
+				!!headRepoFullName && headRepoFullName === baseRepoFullName;
 
 			// Validate PR author information is present
 			if (!prAuthor) {
@@ -392,7 +401,11 @@ export default async function handler(
 				},
 			});
 
-			// SECURITY: Check collaborator permissions per application setting
+			// SECURITY: Check write access per application setting.
+			// Human users  → collaborator permission check (existing).
+			// Bot users    → if the PR is on the same repo (not a fork) the
+			//                bot's app already has contents:write — GitHub does
+			//                not allow pushing branches without it.
 			const secureApps: typeof apps = [];
 			const blockedApps: string[] = [];
 			let userPermission: string | null = null;
@@ -400,36 +413,48 @@ export default async function handler(
 			for (const app of apps) {
 				// If the app requires collaborator permissions, verify them
 				if (app.previewRequireCollaboratorPermissions !== false) {
-					try {
-						const githubProvider = await findGithubById(githubResult.githubId);
-						const { hasWriteAccess, permission } =
-							await checkUserRepositoryPermissions(
-								githubProvider,
-								owner,
-								repository,
-								prAuthor,
+					// GitHub App bots cannot be repository collaborators, so the
+					// collaborator API always returns "none" for them.  Instead
+					// we rely on the fact that a bot can only push a branch to a
+					// repo when its installation has contents:write.
+					if (prAuthorType === "Bot" && isSameRepo) {
+						console.log(
+							`✅ SECURITY: Preview deployment authorized for ${app.name} from GitHub App ${prAuthor} on ${owner}/${repository} (same-repo push implies contents:write)`,
+						);
+					} else {
+						try {
+							const githubProvider = await findGithubById(
+								githubResult.githubId,
 							);
+							const { hasWriteAccess, permission } =
+								await checkUserRepositoryPermissions(
+									githubProvider,
+									owner,
+									repository,
+									prAuthor,
+								);
 
-						userPermission = permission; // Store permission for comment
+							userPermission = permission; // Store permission for comment
 
-						if (!hasWriteAccess) {
-							console.warn(
-								`🚨 SECURITY: Blocked preview deployment for ${app.name} from unauthorized user ${prAuthor} on ${owner}/${repository}. Permission: ${permission || "none"}`,
+							if (!hasWriteAccess) {
+								console.warn(
+									`🚨 SECURITY: Blocked preview deployment for ${app.name} from unauthorized user ${prAuthor} on ${owner}/${repository}. Permission: ${permission || "none"}`,
+								);
+								blockedApps.push(app.name);
+								continue;
+							}
+
+							console.log(
+								`✅ SECURITY: Preview deployment authorized for ${app.name} from user ${prAuthor} on ${owner}/${repository}. Permission: ${permission}`,
+							);
+						} catch (error) {
+							console.error(
+								`Error validating PR author permissions for ${app.name}:`,
+								error,
 							);
 							blockedApps.push(app.name);
-							continue;
+							continue; // Skip this app on error
 						}
-
-						console.log(
-							`✅ SECURITY: Preview deployment authorized for ${app.name} from user ${prAuthor} on ${owner}/${repository}. Permission: ${permission}`,
-						);
-					} catch (error) {
-						console.error(
-							`Error validating PR author permissions for ${app.name}:`,
-							error,
-						);
-						blockedApps.push(app.name);
-						continue; // Skip this app on error
 					}
 				} else {
 					console.warn(

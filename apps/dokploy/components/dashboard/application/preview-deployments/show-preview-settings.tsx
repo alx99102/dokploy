@@ -433,17 +433,17 @@ export const ShowPreviewSettings = ({ applicationId }: Props) => {
 										render={({ field }) => (
 											<FormItem className="flex flex-row items-center justify-between p-3 mt-4 border rounded-lg shadow-sm col-span-2">
 												<div className="space-y-0.5">
-													<FormLabel>
-														Require Collaborator Permissions
-													</FormLabel>
+													<FormLabel>Require Write Access</FormLabel>
 													<FormDescription>
-														Require collaborator permissions to preview
-														deployments, valid roles are:
+														Require write access for preview deployments. Valid
+														roles:
 														<ul>
 															<li>Admin</li>
 															<li>Maintain</li>
 															<li>Write</li>
 														</ul>
+														GitHub Apps with push access to the repository are
+														also accepted.
 													</FormDescription>
 												</div>
 												<FormControl>
